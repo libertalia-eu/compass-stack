@@ -5,12 +5,13 @@ set -euo pipefail
 cd /home/frappe/frappe-bench
 
 # A start with the same script, settings and apps as the last successful one has nothing to do (REQ-059). The apps count
-# through their hooks, patches and DocTypes, which is what a new image changes for migrate. To run every step again, set
-# COMPASS_FORCE_SETUP=1 or delete sites/.setup-fingerprint.
+# through their hooks, patches and DocTypes, which is what a new image changes for migrate, and through the __init__.py of
+# their package, which holds the version: a release of an app whose after_migrate setup changed runs it (REQ-108). To run
+# every step again, set COMPASS_FORCE_SETUP=1 or delete sites/.setup-fingerprint.
 fingerprint_file=sites/.setup-fingerprint
 dev_script=/setup-dev-users.sh # only the development stack mounts it (compose.override.yaml, REQ-093)
 fingerprint="$({ cat "$0"; cat "$dev_script" 2>/dev/null || true; env | grep -E '^(COMPASS_|FRAPPE_|ADMIN_PASSWORD|DB_ROOT_PASSWORD)' | sort
-  find apps -type f \( -name hooks.py -o -name patches.txt -o -path '*/doctype/*/*.json' \) -print0 | sort -z | xargs -0 cat; } | sha256sum | cut -d' ' -f1)"
+  find apps -type f \( -name hooks.py -o -name patches.txt -o -path '*/doctype/*/*.json' \) -print0 | sort -z | xargs -0 cat; cat apps/*/*/__init__.py; } | sha256sum | cut -d' ' -f1)"
 if [ -z "${COMPASS_FORCE_SETUP:-}" ] && [ "$(cat "$fingerprint_file" 2>/dev/null)" = "$fingerprint" ]; then
   echo "setup-sites: nothing changed since the last successful run, skipping every step"
   exit 0
@@ -33,107 +34,6 @@ run_console() {
     printf '%s\n' "$output" >&2
     return 1
   fi
-}
-
-# company_admin_role <site>: the Frappe role Company Admin (REQ-048) opens Desk and manages the data of the apps, but not the login or the
-# code of the site. compass_sso gives the role when the Keycloak role Company Admin signs in (REQ-045). Full rights on every doctype of the apps
-# CRM, Helpdesk, Raven and Telephony; read only on User and Role (a write right on User would let a Company Admin give themselves
-# System Manager); nothing on System Settings, Social Login Key, Server Script and the like, because a role has only what is granted.
-company_admin_role() {
-  local site="$1"
-  run_console "$site" <<'PYTHON'
-from frappe.permissions import add_permission, update_permission_property
-if not frappe.db.exists("Role", "Company Admin"):
-    frappe.get_doc(doctype="Role", role_name="Company Admin", desk_access=1).insert(ignore_permissions=True)
-frappe.db.set_value("Role", "Company Admin", "desk_access", 1)
-modules = frappe.get_all("Module Def", filters={"app_name": ["in", ["crm", "helpdesk", "raven", "telephony"]]}, pluck="name")
-full = ("read", "write", "create", "delete", "report", "export", "import", "share", "print", "email")
-def has_rights(doctype, rights):
-    return frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": "Company Admin", "permlevel": 0, **{right: 1 for right in rights}})
-# Setting ten rights on every doctype takes minutes; a doctype that already has them is skipped (REQ-059).
-for doctype in frappe.get_all("DocType", filters={"module": ["in", modules], "istable": 0, "issingle": 0}, pluck="name"):
-    if has_rights(doctype, full):
-        continue
-    try:
-        add_permission(doctype, "Company Admin")
-        for permission_type in full:
-            update_permission_property(doctype, "Company Admin", 0, permission_type, 1)
-    except Exception as error:  # one doctype that refuses must not keep the others from getting their rights
-        print("company_admin_role:", doctype, error)
-for doctype in ("User", "Role"):
-    if has_rights(doctype, ("read",)):
-        continue
-    add_permission(doctype, "Company Admin")
-    update_permission_property(doctype, "Company Admin", 0, "read", 1)
-frappe.db.commit()
-PYTHON
-  # The console exits 0 on a Python error, so check the result.
-  bench --site "$site" execute frappe.db.count --args "['Custom DocPerm', {'role': 'Company Admin', 'parent': 'CRM Lead', 'write': 1}]" | tail -n 1 | grep -qx 1
-  bench --site "$site" execute frappe.db.count --args "['Custom DocPerm', {'role': 'Company Admin', 'parent': 'User', 'read': 1}]" | tail -n 1 | grep -qx 1
-}
-
-# raven_workspace <site>: the first workspace of Raven carries the company name and has one public channel for everyone
-# (a place like a coffee corner, not "general"); Raven counts as set up. Otherwise its
-# own wizard ("Set up your workspace") asks every admin for what is known already. The name comes from the environment.
-raven_workspace() {
-  local site="$1"
-  run_console "$site" <<'PYTHON'
-import os
-name = os.environ.get("COMPASS_COMPANY_NAME") or "Libertalia"
-if not frappe.db.exists("Raven Workspace", {"workspace_name": name}):
-    frappe.get_doc(doctype="Raven Workspace", workspace_name=name, type="Public").insert(ignore_permissions=True)
-workspace = frappe.db.get_value("Raven Workspace", {"workspace_name": name})
-channel = os.environ.get("COMPASS_DEFAULT_CHANNEL") or "coffee-station"
-if not frappe.db.exists("Raven Channel", {"workspace": workspace, "channel_name": channel}):
-    frappe.get_doc(doctype="Raven Channel", channel_name=channel, type="Public", workspace=workspace).insert(ignore_permissions=True)
-frappe.db.set_single_value("Raven Settings", "setup_completed", 1)
-frappe.db.set_single_value("Website Settings", "app_name", "Chat")
-frappe.db.commit()
-frappe.cache.delete_key("bootinfo")
-PYTHON
-  bench --site "$site" execute frappe.db.get_single_value --args "['Raven Settings', 'setup_completed']" | grep -q 1
-}
-
-# grant_helpdesk_settings_permissions <site>: Helpdesk shows the Telephony settings to every agent and the email domain
-# field to every agent manager, but grants neither role the rights the pages need, so they fail with "does not have
-# doctype access" (REQ-031, upstream frappe/helpdesk#4005). Remove this when Helpdesk grants the rights itself.
-grant_helpdesk_settings_permissions() {
-  local site="$1" role doctype
-  run_console "$site" <<'PYTHON'
-from frappe.permissions import add_permission, update_permission_property
-grants = {
-    "Agent": ["TP Telephony Agent"],
-    "Agent Manager": ["TP Telephony Agent", "Email Domain"],
-}
-for role, doctypes in grants.items():
-    for doctype in doctypes:
-        add_permission(doctype, role)
-        for permission_type in ("create", "write"):
-            update_permission_property(doctype, role, 0, permission_type, 1)
-frappe.db.commit()
-PYTHON
-  # The console exits 0 on a Python error, so check the result.
-  for role in Agent "Agent Manager"; do
-    for doctype in "TP Telephony Agent" "Email Domain"; do
-      [ "$role $doctype" = "Agent Email Domain" ] && continue
-      bench --site "$site" execute frappe.db.count --args "['Custom DocPerm', {'parent': '$doctype', 'role': '$role', 'write': 1}]" | tail -n 1 | grep -q '^1$'
-    done
-  done
-}
-
-# remove_welcome_ticket <site>: Helpdesk creates the ticket "Welcome to Helpdesk" (from John Doe) on every new site, in English and
-# not editable; a customer would take it for a real request (REQ-079). Only a ticket with exactly that subject goes.
-remove_welcome_ticket() {
-  local site="$1"
-  run_console "$site" <<'PYTHON'
-# One line: the console reads a block only up to a blank line.
-[frappe.delete_doc("HD Ticket", name, force=1, ignore_permissions=True) for name in frappe.get_all("HD Ticket", filters={"subject": "Welcome to Helpdesk"}, pluck="name")]
-frappe.db.commit()
-PYTHON
-  # The console exits 0 on a Python error, so check the result (bench execute prints nothing for a value of 0, so count the match).
-  local left
-  left="$(bench --site "$site" execute frappe.db.count --args "['HD Ticket', {'subject': 'Welcome to Helpdesk'}]")"
-  ! grep -qE '^[1-9][0-9]*$' <<<"$left"
 }
 
 # setup_mailboxes <site>: one Email Account per mailbox of COMPASS_MAILBOXES (REQ-033, REQ-066), a JSON list of
@@ -201,13 +101,14 @@ setup_site() {
   local site="$1" secret="$2" app
 
   # A site whose creation was interrupted exists as a folder without its apps: --force repeats it.
-  if ! bench --site "$site" list-apps 2>/dev/null | grep -q "^helpdesk"; then
+  if ! bench --site "$site" list-apps 2>/dev/null | grep -q "^frappe "; then
     bench new-site "$site" --force --mariadb-user-host-login-scope='%' \
       --admin-password="$ADMIN_PASSWORD" --db-root-username=root \
       --db-root-password="$DB_ROOT_PASSWORD"
   fi
   # Telephony before Helpdesk, which needs it; compass_sso (REQ-005) after the apps: sign-out and session end through Keycloak;
-  # compass_admin (REQ-087) last, it needs compass_sso.
+  # compass_admin (REQ-087) last, it needs compass_sso. compass_admin sets up each installed app in its hooks after_install
+  # and after_migrate (REQ-108): Raven workspace, Helpdesk rights, Company Admin rights, app subdomains.
   for app in telephony helpdesk crm raven compass_sso compass_admin; do
     if ! bench --site "$site" list-apps 2>/dev/null | grep -q "^$app "; then
       bench --site "$site" install-app "$app"
@@ -256,8 +157,6 @@ PYTHON
   default_currency="$(bench --site "$site" execute frappe.db.get_default --args "['currency']" 2>&1)"
   grep -qF -- "${COMPASS_CURRENCY:-EUR}" <<<"$default_currency" || { printf 'default_currency: %s\nconsole output of the step: %s\n' "$default_currency" "$last_console_output" >&2; exit 1; }
 
-  raven_workspace "$site"
-
   # The root of the site opens the overview of the apps (/start of compass_sso; Frappe 16 has no /apps), not the page "My Account" (REQ-008, REQ-032).
   bench --site "$site" execute frappe.db.set_single_value --args "['Website Settings', 'home_page', 'start']"
   run_console "$site" <<'PY'
@@ -289,21 +188,12 @@ PY
       'user_id_property': 'preferred_username',
       'sign_ups': 'Allow'}}"
 
-  company_admin_role "$site"
   # The test users of the development stack (REQ-026, REQ-093); a customer system has no such script.
   ! declare -F setup_dev_users >/dev/null || setup_dev_users "$site"
 }
 
 site="${COMPASS_FRAPPE_LABEL:-team}$COMPASS_HOST_SUFFIX"
 setup_site "$site" "$FRAPPE_CLIENT_SECRET"
-# One subdomain per app (REQ-065): crm. support. chat. resolve to the same site — Frappe answers only hosts that
-# exist as a site folder, a foreign host gets "does not exist". On the local stack Traefik additionally rewrites
-# the host header to the site (traefik/dynamic.yml); on Coolify the proxy passes the app host through.
-for app_host in crm support chat; do
-  ln -sfn "$site" "sites/$app_host$COMPASS_HOST_SUFFIX"
-done
-grant_helpdesk_settings_permissions "$site"
-remove_welcome_ticket "$site"
 # The mailboxes are optional and independent of the test users (REQ-066): COMPASS_MAILBOXES says which exist (the development stack sets it in setup-dev-users.sh, REQ-093).
 setup_mailboxes "$site"
 printf '%s\n' "$fingerprint" >"$fingerprint_file"
