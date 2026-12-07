@@ -290,7 +290,7 @@ jq \
   '.displayName = $display | .displayNameHtml = $display
   | (if $mail == null then . else .smtpServer = $mail end)
   | .bruteForceProtected = true | .passwordPolicy = "length(12)"
-  | .eventsEnabled = true | .eventsExpiration = 7776000 | .adminEventsEnabled = true | .adminEventsDetails = true
+  | .eventsEnabled = true | .eventsExpiration = 7776000 | .adminEventsEnabled = true | .adminEventsDetailsEnabled = true
   | (.clients[] | select(.clientId == "nextcloud") | .secret) = $nextcloud
   | (.clients[] | select(.clientId == "frappe") | .secret) = $frappe' \
   "$root/keycloak/realm-libertalia.json" >"$realm_file"
