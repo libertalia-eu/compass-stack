@@ -4,7 +4,8 @@ The product files of COMPASS: the Docker Compose stack and everything a running 
 
 | Path | Content |
 | --- | --- |
-| `compose.yaml` | The stack: Traefik, Keycloak, Nextcloud, Euro-Office, Frappe (CRM, Helpdesk, Raven), backup |
+| `compose.yaml` | The base: Traefik, Keycloak, Frappe (CRM, Helpdesk, Raven) |
+| `compose.nextcloud.yaml`, `compose.eurooffice.yaml`, `compose.backup.yaml`, `compose.compass-rag.yaml` | One file per module, chosen through `COMPOSE_FILE` after the base (Euro-Office needs Nextcloud) |
 | `compose.customer.yaml` | Additions for a customer system (certificates, registry image) |
 | `ansible/` | Playbook that installs a customer system on a server |
 | `customer/` | `setup.sh` writes the env file, realm and branding of one customer |

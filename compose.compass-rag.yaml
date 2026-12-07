@@ -1,0 +1,17 @@
+# The module compass-rag (REQ-086, REQ-109): the LangDock search (customer/setup.sh --rag). Without this file no container starts and
+# the volume is not created. The tag is a version, never latest (customer/setup.sh --check).
+services:
+  compass-rag:
+    restart: ${COMPASS_RESTART:-on-failure:5} # one variable (REQ-071); default for the 6 GB dev VM (REQ-040)
+    image: ${COMPASS_RAG_IMAGE:-ghcr.io/libertalia-eu/compass-rag:0.1.0}
+    volumes:
+      - compass-rag-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  compass-rag-data:

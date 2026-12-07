@@ -1,0 +1,33 @@
+# The module Euro-Office (REQ-002, REQ-109): edits documents inside Nextcloud, so it needs the module Nextcloud too. Use it after
+# compose.yaml and compose.nextcloud.yaml; customer/setup.sh refuses it alone.
+services:
+  traefik:
+    environment:
+      # traefik/dynamic.yml routes office.<suffix> (and asks for its certificate) only when this is set.
+      COMPASS_ROUTE_EUROOFFICE: "true"
+    networks:
+      default:
+        aliases:
+          - office${COMPASS_HOST_SUFFIX:?}
+
+  nextcloud-fpm:
+    environment:
+      # Read by nextcloud/configure.sh: with the secret it connects Euro-Office, without it the connector stays off.
+      EUROOFFICE_JWT_SECRET: ${EUROOFFICE_JWT_SECRET:?}
+
+  eurooffice:
+    restart: ${COMPASS_RESTART:-on-failure:5} # one variable (REQ-071); default for the 6 GB dev VM (REQ-040)
+    image: ghcr.io/euro-office/documentserver:v9.3.7-1
+    # The Docker VM of the development machine has 6.2 GB: when it runs out of memory the kernel ends Euro-Office first.
+    oom_score_adj: 500
+    environment:
+      JWT_ENABLED: "true"
+      JWT_SECRET: ${EUROOFFICE_JWT_SECRET:?}
+      # Nextcloud is reached on a private address of the Compose network.
+      ALLOW_PRIVATE_IP_ADDRESS: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost/healthcheck | grep -q true"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 60s
