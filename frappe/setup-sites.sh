@@ -107,6 +107,14 @@ install_apps() {
       bench --site "$site" install-app "$app"
     fi
   done
+  [ -n "${COMPASS_APPS:-}" ] || return 0
+  # An app taken off the list stays and stays reachable: say so (Telephony stays for Helpdesk).
+  [[ " ${apps[*]} " == *" helpdesk "* ]] && apps+=(telephony)
+  for app in $(bench --site "$site" list-apps 2>/dev/null | cut -d' ' -f1); do
+    case " frappe compass_sso compass_admin ${apps[*]} " in *" $app "*) continue ;; esac
+    echo "warning: $app is installed but not in COMPASS_APPS; it stays reachable at /$app." \
+      "Remove it after a backup: bench --site $site uninstall-app $app (docs/customer-system.md)" >&2
+  done
 }
 
 # setup_site <site> <client-secret>: the one site with its apps, a Social Login Key for the Keycloak client "frappe" in
