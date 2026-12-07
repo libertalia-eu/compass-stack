@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Creates the Frappe site with CRM, Helpdesk and Raven, its Keycloak login (REQ-003, REQ-032) and the access of the test users (REQ-008).
+# Creates the Frappe site with the product apps of COMPASS_APPS (REQ-110), its Keycloak login (REQ-003, REQ-032) and the access of the test users (REQ-008).
 # Runs on every start of the stack, so every step must be safe to repeat.
 set -euo pipefail
 cd /home/frappe/frappe-bench
@@ -95,10 +95,24 @@ frappe.db.commit()
 PYTHON
 }
 
-# setup_site <site> <client-secret>: the one site with all apps, a Social Login Key for the Keycloak client "frappe" in
+# install_apps <site>: the product apps that COMPASS_APPS names (REQ-110), all apps of the image when it is empty, then
+# compass_sso (REQ-005: sign-out and session end through Keycloak) and compass_admin (REQ-087) last. compass_admin sets up each
+# installed app in its hooks after_install and after_migrate (REQ-108). Frappe installs what an app needs first (required_apps:
+# Helpdesk brings Telephony). An app already on the site stays; one taken off the list is not removed, that would delete data.
+install_apps() {
+  local site="$1" app apps
+  read -ra apps <<<"${COMPASS_APPS:-$(grep -vxE 'frappe|compass_sso|compass_admin' sites/apps.txt | tr '\n' ' ')}"
+  for app in "${apps[@]}" compass_sso compass_admin; do
+    if ! bench --site "$site" list-apps 2>/dev/null | grep -q "^$app "; then
+      bench --site "$site" install-app "$app"
+    fi
+  done
+}
+
+# setup_site <site> <client-secret>: the one site with its apps, a Social Login Key for the Keycloak client "frappe" in
 # the realm libertalia, and the roles of the test users alice and bob that let them see everything in each app (REQ-008).
 setup_site() {
-  local site="$1" secret="$2" app
+  local site="$1" secret="$2"
 
   # A site whose creation was interrupted exists as a folder without its apps: --force repeats it.
   if ! bench --site "$site" list-apps 2>/dev/null | grep -q "^frappe "; then
@@ -106,14 +120,7 @@ setup_site() {
       --admin-password="$ADMIN_PASSWORD" --db-root-username=root \
       --db-root-password="$DB_ROOT_PASSWORD"
   fi
-  # Telephony before Helpdesk, which needs it; compass_sso (REQ-005) after the apps: sign-out and session end through Keycloak;
-  # compass_admin (REQ-087) last, it needs compass_sso. compass_admin sets up each installed app in its hooks after_install
-  # and after_migrate (REQ-108): Raven workspace, Helpdesk rights, Company Admin rights, app subdomains.
-  for app in telephony helpdesk crm raven compass_sso compass_admin; do
-    if ! bench --site "$site" list-apps 2>/dev/null | grep -q "^$app "; then
-      bench --site "$site" install-app "$app"
-    fi
-  done
+  install_apps "$site"
   # A new image brings new DocTypes and patches, but install-app only runs for an app the site lacks: a site made with an
   # older image (a slot, a customer system after an update) gets them here (REQ-047, the DocType Nextcloud Reference).
   drop_modules_removed_from_frappe "$site"

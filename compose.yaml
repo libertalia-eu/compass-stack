@@ -39,6 +39,8 @@ services:
       COMPASS_HOST_SUFFIX: ${COMPASS_HOST_SUFFIX:?}
       # The one Frappe site (CRM, Helpdesk, Raven) is <label><suffix>; "office" is taken by Euro-Office (REQ-032).
       COMPASS_FRAPPE_LABEL: ${COMPASS_FRAPPE_LABEL:-team}
+      # The product apps (REQ-110): only an installed app gets its subdomain route and certificate; empty means all.
+      COMPASS_APPS: ${COMPASS_APPS-}
     networks:
       default:
         # Containers reach the apps under the same names as the browser, so OIDC issuer URLs match.
@@ -184,6 +186,7 @@ services:
       # Read by nextcloud/configure.sh (REQ-011).
       COMPASS_HOST_SUFFIX: ${COMPASS_HOST_SUFFIX:?}
       COMPASS_FRAPPE_LABEL: ${COMPASS_FRAPPE_LABEL:-team}
+      COMPASS_APPS: ${COMPASS_APPS-} # the app menu links only to installed apps (REQ-110)
       TRUSTED_PROXIES: 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
       # Read by nextcloud/configure.sh
       OIDC_CLIENT_SECRET: ${NEXTCLOUD_CLIENT_SECRET:?}
@@ -357,6 +360,8 @@ services:
       # below; a customer system sets the list (customer/setup.sh --mail, REQ-056) or leaves it empty for no mailbox at all.
       COMPASS_MAILBOXES: ${COMPASS_MAILBOXES-}
       COMPASS_MAIL_PASSWORD: ${COMPASS_MAIL_PASSWORD-}
+      # The product apps of the site (REQ-110), for example "crm raven"; empty means all apps of the image.
+      COMPASS_APPS: ${COMPASS_APPS-}
     volumes:
       - frappe-sites:/home/frappe/frappe-bench/sites
       - frappe-logs:/home/frappe/frappe-bench/logs

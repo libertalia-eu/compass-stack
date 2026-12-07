@@ -52,25 +52,35 @@ http:
       service: frappe
       middlewares: [security-headers]
       tls: {}
-    # One subdomain per app (REQ-065): crm. = CRM, support. = Helpdesk, chat. = Raven, all on the one site.
+    # One subdomain per app (REQ-065): crm. = CRM, support. = Helpdesk, chat. = Raven, all on the one site. Only an installed
+    # app gets its route and so its certificate (REQ-110): COMPASS_APPS names the apps, empty means all.
+    {{- $apps := env "COMPASS_APPS" }}
+    {{- $all := eq $apps "" }}
+    {{- $list := splitList " " $apps }}
+    {{- if or $all (has "crm" $list) }}
     crm:
       rule: Host(`crm{{ env "COMPASS_HOST_SUFFIX" }}`)
       entryPoints: [websecure]
       service: frappe
       middlewares: [security-headers, frappe-host, root-crm]
       tls: {}
+    {{- end }}
+    {{- if or $all (has "helpdesk" $list) }}
     support:
       rule: Host(`support{{ env "COMPASS_HOST_SUFFIX" }}`)
       entryPoints: [websecure]
       service: frappe
       middlewares: [security-headers, frappe-host, root-support]
       tls: {}
+    {{- end }}
+    {{- if or $all (has "raven" $list) }}
     chat:
       rule: Host(`chat{{ env "COMPASS_HOST_SUFFIX" }}`)
       entryPoints: [websecure]
       service: frappe
       middlewares: [security-headers, frappe-host, root-chat]
       tls: {}
+    {{- end }}
   services:
     frappe:
       loadBalancer:

@@ -3,8 +3,10 @@
 # file for Keycloak without the test users. Every secret is generated for this customer; the development
 # values of compose.yaml and the realm file never reach a customer system, and --check refuses them.
 #
-#   customer/setup.sh <name> [<directory>] [--branding <file>] [--mail <file>] [--rag]
+#   customer/setup.sh <name> [<directory>] [--branding <file>] [--mail <file>] [--rag] [--apps "<app> ..."]
 #                                                write <directory>/compass-<name>.env and <directory>/realm-libertalia.json;
+#                                                with --apps only these product apps (for example "crm raven") on the
+#                                                Frappe site, without it all of them (REQ-110);
 #                                                with a branding.env (branding/branding.env.example) also the look of the
 #                                                customer (REQ-036): stylesheet, name in the realm, colors for Nextcloud;
 #                                                with a mail.env (customer/mail.env.example) the optional mailboxes
@@ -143,21 +145,29 @@ mail_read() {
   done
 }
 
-# --branding <file>, --mail <file> and --rag may stand anywhere; the other two arguments are the name and the directory.
-branding_file="" mail_file="" rag=0 positional=()
+# --branding <file>, --mail <file>, --rag and --apps may stand anywhere; the other two arguments are the name and the directory.
+branding_file="" mail_file="" rag=0 apps="" positional=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --branding) branding_file="${2:?--branding needs a file}"; shift 2 ;;
     --mail) mail_file="${2:?--mail needs a file}"; shift 2 ;;
     --rag) rag=1; shift ;;
+    --apps) apps="${2:?--apps needs a list of apps}"; shift 2 ;;
     *) positional+=("$1"); shift ;;
   esac
 done
 set -- "${positional[@]}"
 
-name="${1:?usage: customer/setup.sh <name> [<directory>] [--branding <file>] [--mail <file>] [--rag]}"
+name="${1:?usage: customer/setup.sh <name> [<directory>] [--branding <file>] [--mail <file>] [--rag] [--apps \"<app> ...\"]}"
 # The name names the customer in file names and in the realm; keep it a DNS label.
 [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "the name is a label of [a-z0-9-]: $name"
+# The product apps (REQ-110): the release pins them in frappe/apps.json; compass_sso and compass_admin are always installed.
+known_apps="$(jq -r '.[].url | split("/") | last' "$root/frappe/apps.json" | grep -vxE 'compass_sso|compass_admin' | tr '\n' ' ')"
+read -ra app_list <<<"$apps"
+for app in ${app_list[@]+"${app_list[@]}"}; do
+  [[ " $known_apps" == *" $app "* ]] || die "unknown app: $app (the product apps are: ${known_apps% })"
+done
+apps="${app_list[*]+"${app_list[*]}"}" # one space between the names
 dir="${2:-$HOME/.local/share/compass/customer-$name}"
 # The look of the customer is checked before anything is written: a bad value stops the setup (REQ-036).
 # shellcheck source=branding/lib.sh
@@ -284,6 +294,8 @@ COMPASS_BACKUP_SCHEDULE="0 2 * * *"
 COMPASS_BACKUP_TARGET=/backups
 COMPASS_BACKUP_KEEP=7
 COMPASS_RESTART=unless-stopped
+# The product apps of the Frappe site (REQ-110); empty means all. An app taken off the list stays on the site.
+COMPASS_APPS='${apps}'
 ${mail_lines}
 ${branding_lines}
 EOF

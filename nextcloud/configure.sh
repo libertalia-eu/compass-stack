@@ -104,15 +104,17 @@ fi
 sites="{"
 id=0
 for app in crm:CRM:crm helpdesk:Helpdesk:helpdesk chat:Chat:raven; do # <icon>:<name>:<route on the one Frappe site, REQ-032>
-  id=$((id + 1))
   host="${app%%:*}" rest="${app#*:}"
   name="${rest%%:*}" route="${rest#*:}"
+  # Only the installed apps (REQ-110): the route is the app name, an empty COMPASS_APPS means all.
+  case " ${COMPASS_APPS:-$route} " in *" $route "*) ;; *) continue ;; esac
+  id=$((id + 1))
   [ "$id" -eq 1 ] || sites="$sites,"
   sites="$sites\"$id\":{\"id\":$id,\"name\":\"$name\",\"url\":\"https://${COMPASS_FRAPPE_LABEL:-team}${COMPASS_HOST_SUFFIX}/$route\",\"lang\":\"\",\"type\":\"link\",\"device\":\"\",\"icon\":\"$host.svg\",\"groups\":[],\"redirect\":true}"
 done
 sites="$sites}"
 occ config:app:set external sites --value="$sites"
-occ config:app:set external max_site --value=3 --type=integer
+occ config:app:set external max_site --value="$id" --type=integer
 
 # The look of a customer system (REQ-036): name, primary color and background color from the env file, only what it names.
 # A running system changes through branding/apply.sh; logo and favicon go through the API after the start.
