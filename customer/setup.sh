@@ -162,8 +162,9 @@ name="${1:?usage: customer/setup.sh <name> [<directory>] [--branding <file>] [--
 # The name names the customer in file names and in the realm; keep it a DNS label.
 [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "the name is a label of [a-z0-9-]: $name"
 # The product apps (REQ-110): the release pins them in frappe/apps.json; compass_sso and compass_admin are always installed.
-known_apps="$(jq -r '.[].url | split("/") | last' "$root/frappe/apps.json" | grep -vxE 'compass_sso|compass_admin' | tr '\n' ' ')"
 read -ra app_list <<<"$apps"
+[ "${#app_list[@]}" -eq 0 ] ||
+  known_apps="$(jq -r '.[].url | split("/") | last' "$root/frappe/apps.json" | grep -vxE 'compass_sso|compass_admin' | tr '\n' ' ')"
 for app in ${app_list[@]+"${app_list[@]}"}; do
   [[ " $known_apps" == *" $app "* ]] || die "unknown app: $app (the product apps are: ${known_apps% })"
 done
