@@ -100,7 +100,7 @@ PYTHON
 # installed app in its hooks after_install and after_migrate (REQ-108). Frappe installs what an app needs first (required_apps:
 # Helpdesk brings Telephony). An app already on the site stays; one taken off the list is not removed, that would delete data.
 install_apps() {
-  local site="$1" app apps
+  local site="$1" app apps required
   read -ra apps <<<"${COMPASS_APPS:-$(grep -vxE 'frappe|compass_sso|compass_admin' sites/apps.txt | tr '\n' ' ')}"
   for app in "${apps[@]}" compass_sso compass_admin; do
     if ! bench --site "$site" list-apps 2>/dev/null | grep -q "^$app "; then
@@ -108,8 +108,11 @@ install_apps() {
     fi
   done
   [ -n "${COMPASS_APPS:-}" ] || return 0
-  # An app taken off the list stays and stays reachable: say so (Telephony stays for Helpdesk).
-  [[ " ${apps[*]} " == *" helpdesk "* ]] && apps+=(telephony)
+  # An app taken off the list stays and stays reachable: say so. The apps a listed app requires (required_apps) count as listed.
+  for app in "${apps[@]}"; do
+    read -ra required <<<"$(sed -n 's/^required_apps *= *\[\(.*\)\]/\1/p' "apps/$app/$app/hooks.py" 2>/dev/null | tr -d "\"',")"
+    apps+=(${required[@]+"${required[@]}"})
+  done
   for app in $(bench --site "$site" list-apps 2>/dev/null | cut -d' ' -f1); do
     case " frappe compass_sso compass_admin ${apps[*]} " in *" $app "*) continue ;; esac
     echo "warning: $app is installed but not in COMPASS_APPS; it stays reachable at /$app." \
