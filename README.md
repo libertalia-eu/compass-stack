@@ -8,7 +8,7 @@ The product files of COMPASS: the Docker Compose stack and everything a running 
 | `compose.nextcloud.yaml`, `compose.eurooffice.yaml`, `compose.backup.yaml`, `compose.compass-rag.yaml` | One file per module, chosen through `COMPOSE_FILE` after the base (Euro-Office needs Nextcloud) |
 | `compose.customer.yaml` | Additions for a customer system (certificates, registry image) |
 | `ansible/` | Playbook that installs a customer system on a server |
-| `customer/` | `setup.sh` writes the env file, realm and branding of one customer |
+| `customer/` | `setup.sh` writes the env file, realm and branding of one customer; `combinations/` names the modules and apps of the reference combinations that CI tests |
 | `keycloak/`, `nextcloud/`, `traefik/`, `frappe/` | Configuration of the services, the Frappe app list and the site setup |
 | `branding/` | The look of a customer system |
 | `backup/` | Backup and restore with local or S3 targets |
