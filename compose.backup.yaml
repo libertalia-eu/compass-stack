@@ -1,0 +1,41 @@
+# The module backup (REQ-072, REQ-109). Dumps the databases and archives the volumes of the chosen modules on COMPASS_BACKUP_SCHEDULE
+# (cron, default nightly) to COMPASS_BACKUP_TARGET (a folder, default the volume "backups", or s3://bucket/prefix), keeps
+# COMPASS_BACKUP_KEEP copies. Restore: backup/restore.sh. A new kind of target is one more file under backup/drivers/ and one mount line here.
+# Nextcloud is backed up only when NEXTCLOUD_DB_ROOT_PASSWORD is set, that is with the module Nextcloud: this file cannot name
+# nextcloud-db, which exists only in that module. Without it the volume "nextcloud" stays empty and is not archived.
+services:
+  backup:
+    restart: ${COMPASS_RESTART:-on-failure:5} # one variable (REQ-071); default for the 6 GB dev VM (REQ-040)
+    image: postgres:17-alpine
+    entrypoint: ["sh", "/backup/backup.sh"]
+    command: ["cron"]
+    environment:
+      COMPASS_BACKUP_SCHEDULE: ${COMPASS_BACKUP_SCHEDULE:-0 2 * * *}
+      COMPASS_BACKUP_TARGET: ${COMPASS_BACKUP_TARGET:-/backups}
+      COMPASS_BACKUP_KEEP: ${COMPASS_BACKUP_KEEP:-7}
+      # The keys of an S3 target have no development default: a customer sets them in its env file (REQ-026).
+      COMPASS_BACKUP_S3_ENDPOINT: ${COMPASS_BACKUP_S3_ENDPOINT:-}
+      COMPASS_BACKUP_S3_REGION: ${COMPASS_BACKUP_S3_REGION:-}
+      COMPASS_BACKUP_S3_KEY_ID: ${COMPASS_BACKUP_S3_KEY_ID:-}
+      COMPASS_BACKUP_S3_KEY: ${COMPASS_BACKUP_S3_KEY:-}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?}
+      NEXTCLOUD_DB_ROOT_PASSWORD: ${NEXTCLOUD_DB_ROOT_PASSWORD:-}
+      FRAPPE_DB_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:?}
+    volumes:
+      - ${COMPASS_BACKUP_DIR:-backups}:/backups
+      - backup-work:/work
+      - nextcloud:/volumes/nextcloud
+      - frappe-sites:/volumes/frappe-sites
+      - ./backup/backup.sh:/backup/backup.sh:ro
+      - ./backup/drivers/local.sh:/backup/drivers/local.sh:ro
+      - ./backup/drivers/s3.sh:/backup/drivers/s3.sh:ro
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+      frappe-db:
+        condition: service_healthy
+
+volumes:
+  backups:
+  backup-work:
+  nextcloud:

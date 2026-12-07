@@ -9,20 +9,29 @@
       - compass_public_ip is defined
     fail_msg: "Set compass_release (git ref), compass_customer_env, compass_customer_realm, compass_host_suffix (for example .kunde.de) and compass_acme_email."
 
+- name: Refuse a configuration with a development value or modules that cannot run (REQ-026, REQ-109)
+  ansible.builtin.command: "{{ playbook_dir }}/../customer/setup.sh --check {{ compass_customer_env }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+
+# The chosen modules (REQ-109): COMPOSE_FILE of the customer file (customer/setup.sh --check above refuses one without it), and the
+# additions for a server last. A name of a module that is not chosen gets no route, so it needs no DNS entry.
+- name: Read the Compose files of the chosen modules
+  ansible.builtin.set_fact:
+    compass_compose_files: "{{ lookup('ansible.builtin.ini', 'COMPOSE_FILE', type='properties', file=compass_customer_env).split(':') + ['compose.customer.yaml'] }}"
+
 - name: Every name of the system points to the server (Let's Encrypt asks for a certificate right at the start)
   ansible.builtin.command: python3 -c 'import socket,sys; print(socket.gethostbyname(sys.argv[1]))' {{ item }}{{ compass_host_suffix }}
-  loop: "{{ compass_dns_labels }}"
+  loop: >-
+    {{ compass_dns_labels
+       | difference([] if 'compose.nextcloud.yaml' in compass_compose_files else ['cloud'])
+       | difference([] if 'compose.eurooffice.yaml' in compass_compose_files else ['office']) }}
   delegate_to: localhost
   become: false
   changed_when: false
   register: compass_dns
   failed_when: compass_dns.rc != 0 or compass_dns.stdout != compass_public_ip
-
-- name: Refuse a configuration with a development value (REQ-026)
-  ansible.builtin.command: "{{ playbook_dir }}/../customer/setup.sh --check {{ compass_customer_env }}"
-  delegate_to: localhost
-  become: false
-  changed_when: false
 
 - name: Resolve the release to a commit
   ansible.builtin.command: git -C {{ playbook_dir }}/.. rev-parse --short=12 {{ compass_release }}^{commit}
@@ -84,6 +93,7 @@
       COMPASS_FRAPPE_IMAGE={{ compass_registry }}/compass-frappe:{{ compass_frappe_tag.stdout }}
       COMPASS_TRAEFIK_DYNAMIC={{ compass_install_dir }}/traefik
       KEYCLOAK_REALM_FILE={{ compass_install_dir }}/config/realm-libertalia.json
+      COMPOSE_FILE={{ compass_compose_files | join(':') }}
       {{ ('BRANDING_CSS=' + compass_install_dir + '/config/branding/branding.css') if compass_customer_branding_env is defined else '' }}
 
 - name: Copy the routes of the release
@@ -110,7 +120,7 @@
   community.docker.docker_compose_v2:
     project_src: "{{ compass_install_dir }}/releases/{{ compass_commit.stdout }}"
     project_name: compass
-    files: [compose.yaml, compose.customer.yaml]
+    files: "{{ compass_compose_files }}"
     env_files:
       - "{{ compass_install_dir }}/config/customer.env"
       - "{{ compass_install_dir }}/config/release.env"
@@ -130,10 +140,12 @@
   environment:
     BRANDING_NEXTCLOUD_ONLY: "1"
     COMPOSE_PROJECT_NAME: compass
-    COMPOSE_FILE: compose.yaml:compose.customer.yaml
+    COMPOSE_FILE: "{{ compass_compose_files | join(':') }}"
     COMPOSE_ENV_FILES: "{{ compass_install_dir }}/config/customer.env,{{ compass_install_dir }}/config/release.env"
   changed_when: true
-  when: compass_customer_branding_env is defined
+  when:
+    - compass_customer_branding_env is defined
+    - "'compose.nextcloud.yaml' in compass_compose_files"
 
 # Keycloak mounts the stylesheet as one file and the copy replaces it by a rename, so a running container keeps the old one.
 - name: Restart Keycloak to pick up a changed stylesheet
@@ -142,7 +154,7 @@
     chdir: "{{ compass_install_dir }}/releases/{{ compass_commit.stdout }}"
   environment:
     COMPOSE_PROJECT_NAME: compass
-    COMPOSE_FILE: compose.yaml:compose.customer.yaml
+    COMPOSE_FILE: "{{ compass_compose_files | join(':') }}"
     COMPOSE_ENV_FILES: "{{ compass_install_dir }}/config/customer.env,{{ compass_install_dir }}/config/release.env"
   when:
     - compass_customer_branding_env is defined

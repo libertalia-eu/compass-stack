@@ -48,12 +48,17 @@ occ config:app:set user_oidc store_login_token --value=1
 # The Frappe apps ask Nextcloud with the Keycloak token of the signed-in user (REQ-047), so Nextcloud keeps deciding who sees what.
 occ user_oidc:provider keycloak --check-bearer=1
 
-# Euro-Office: the browser uses the public name, Nextcloud and Euro-Office call each other directly.
-occ app:install eurooffice || occ app:enable eurooffice
-occ config:app:set eurooffice DocumentServerUrl --value="https://office${COMPASS_HOST_SUFFIX}/"
-occ config:app:set eurooffice DocumentServerInternalUrl --value=http://eurooffice/
-occ config:app:set eurooffice StorageUrl --value=http://nextcloud/
-occ config:app:set eurooffice jwt_secret --value="$EUROOFFICE_JWT_SECRET"
+# Euro-Office: the browser uses the public name, Nextcloud and Euro-Office call each other directly. Only with the module Euro-Office
+# (REQ-109), whose Compose file sets the secret; without it the connector is off, so Nextcloud offers no editor that cannot open.
+if [ -n "${EUROOFFICE_JWT_SECRET:-}" ]; then
+  occ app:install eurooffice || occ app:enable eurooffice
+  occ config:app:set eurooffice DocumentServerUrl --value="https://office${COMPASS_HOST_SUFFIX}/"
+  occ config:app:set eurooffice DocumentServerInternalUrl --value=http://eurooffice/
+  occ config:app:set eurooffice StorageUrl --value=http://nextcloud/
+  occ config:app:set eurooffice jwt_secret --value="$EUROOFFICE_JWT_SECRET"
+elif occ app:list --enabled --output=json | grep -q '"eurooffice"'; then
+  occ app:disable eurooffice
+fi
 
 # The no-reply mailbox sends the mails of Nextcloud (REQ-066). Without an address (a customer system without the mailbox) Nextcloud
 # sends nothing. The login is the address unless the mailbox names another; the password is never printed.

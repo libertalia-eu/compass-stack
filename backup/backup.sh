@@ -3,6 +3,7 @@
 #
 #   backup.sh cron              run backup on COMPASS_BACKUP_SCHEDULE (default: every night at 02:00)
 #   backup.sh backup            back up now: the databases and the volumes nextcloud and frappe-sites
+#                               (Nextcloud only with its module, REQ-109: NEXTCLOUD_DB_ROOT_PASSWORD is set)
 #   backup.sh list              print the ids of the complete backups, oldest first
 #   backup.sh restore <id>      put a backup back (id or "latest"); backup/restore.sh runs it on a stopped stack
 #
@@ -11,7 +12,7 @@
 # older one: a backup is only ever deleted by COMPASS_BACKUP_KEEP after a newer one succeeded.
 #
 # Settings: COMPASS_BACKUP_SCHEDULE, COMPASS_BACKUP_TARGET (a folder or s3://bucket/prefix), COMPASS_BACKUP_KEEP (copies to keep),
-# the passwords of the three databases, and for s3 the keys (drivers/s3.sh). Needs: sh, tar, gzip, pg_dump, psql, mariadb,
+# the passwords of the databases, and for s3 the keys (drivers/s3.sh). Needs: sh, tar, gzip, pg_dump, psql, mariadb,
 # mariadb-dump, sha256sum, awk; rclone for s3, jq for restore.
 set -eu
 
@@ -26,6 +27,9 @@ sites_root="${COMPASS_BACKUP_SITES_ROOT:-/volumes/frappe-sites}"
 keycloak_db_host="${COMPASS_BACKUP_KEYCLOAK_DB_HOST:-keycloak-db}"
 nextcloud_db_host="${COMPASS_BACKUP_NEXTCLOUD_DB_HOST:-nextcloud-db}"
 frappe_db_host="${COMPASS_BACKUP_FRAPPE_DB_HOST:-frappe-db}"
+
+# The module Nextcloud runs when its database password is set (compose.backup.yaml, REQ-109).
+with_nextcloud() { [ -n "${NEXTCLOUD_DB_ROOT_PASSWORD:-}" ]; }
 
 case "$keep" in '' | *[!0-9]* | 0) die "COMPASS_BACKUP_KEEP is a number of backups to keep, at least 1: $keep" ;; esac
 
@@ -78,11 +82,11 @@ backup() {
   # shellcheck disable=SC2154 # status is set inside the trap
   trap 'status=$?; nextcloud_maintenance off; rm -rf "$dir"; if [ "$status" -ne 0 ]; then driver_delete "$id" 2>/dev/null; echo "ERROR: backup $id failed, the last good backup is untouched" >&2; fi' EXIT
   step() { echo "backup $id: $1"; shift; "$@" || die "backup $id failed at: $step_name"; }
-  step_name="maintenance mode of Nextcloud"; step "$step_name" nextcloud_maintenance on
+  if with_nextcloud; then step_name="maintenance mode of Nextcloud"; step "$step_name" nextcloud_maintenance on; fi
   step_name="dump of keycloak-db"; step "$step_name" dump_keycloak "$dir"
-  step_name="dump of nextcloud-db"; step "$step_name" dump_nextcloud "$dir"
+  if with_nextcloud; then step_name="dump of nextcloud-db"; step "$step_name" dump_nextcloud "$dir"; fi
   step_name="dump of frappe-db"; step "$step_name" dump_frappe "$dir"
-  step_name="archive of the volume nextcloud"; step "$step_name" archive "$dir/nextcloud.tar.gz" "$nextcloud_root"
+  if with_nextcloud; then step_name="archive of the volume nextcloud"; step "$step_name" archive "$dir/nextcloud.tar.gz" "$nextcloud_root"; fi
   step_name="archive of the volume frappe-sites"; step "$step_name" archive "$dir/frappe-sites.tar.gz" "$sites_root"
   nextcloud_maintenance off
   (cd "$dir" && sha256sum ./*.gz >COMPLETE) || die "cannot write the checksums"
@@ -130,19 +134,29 @@ restore() {
   dir="$work/restore-$id"
   mkdir -p "$dir"
   trap 'rm -rf "$dir"' EXIT
-  for name in COMPLETE keycloak-db.sql.gz nextcloud-db.sql.gz frappe-db.sql.gz nextcloud.tar.gz frappe-sites.tar.gz; do
+  # A system without the module Nextcloud restores no Nextcloud data, even when the backup holds some (REQ-109).
+  names="COMPLETE keycloak-db.sql.gz frappe-db.sql.gz frappe-sites.tar.gz"
+  ! with_nextcloud || names="$names nextcloud-db.sql.gz nextcloud.tar.gz"
+  for name in $names; do
     driver_get "$id" "$name" "$dir/$name" || die "backup $id has no $name"
   done
-  (cd "$dir" && sha256sum -c COMPLETE >/dev/null) || die "backup $id is damaged (checksum)"
+  # Only the checksums of the files taken; a file without one counts as damaged.
+  # shellcheck disable=SC2086 # one word per file name
+  (cd "$dir" && for name in $names; do [ "$name" = COMPLETE ] || grep " \./$name\$" COMPLETE || exit 1; done >CHECKED &&
+    sha256sum -c CHECKED >/dev/null) || die "backup $id is damaged (checksum)"
   echo "restore $id: databases"
   gunzip -c "$dir/keycloak-db.sql.gz" | PGPASSWORD="${KEYCLOAK_DB_PASSWORD:?}" psql -q -h "$keycloak_db_host" -U keycloak -d keycloak -v ON_ERROR_STOP=1 >/dev/null || die "restore of keycloak-db failed"
-  gunzip -c "$dir/nextcloud-db.sql.gz" | MYSQL_PWD="${NEXTCLOUD_DB_ROOT_PASSWORD:?}" mariadb -h "$nextcloud_db_host" -u root || die "restore of nextcloud-db failed"
+  if with_nextcloud; then
+    gunzip -c "$dir/nextcloud-db.sql.gz" | MYSQL_PWD="$NEXTCLOUD_DB_ROOT_PASSWORD" mariadb -h "$nextcloud_db_host" -u root || die "restore of nextcloud-db failed"
+  fi
   gunzip -c "$dir/frappe-db.sql.gz" | MYSQL_PWD="${FRAPPE_DB_ROOT_PASSWORD:?}" mariadb -h "$frappe_db_host" -u root || die "restore of frappe-db failed"
   echo "restore $id: volumes"
-  empty_and_extract "$dir/nextcloud.tar.gz" "$nextcloud_root" || die "restore of the volume nextcloud failed"
+  if with_nextcloud; then
+    empty_and_extract "$dir/nextcloud.tar.gz" "$nextcloud_root" || die "restore of the volume nextcloud failed"
+  fi
   empty_and_extract "$dir/frappe-sites.tar.gz" "$sites_root" || die "restore of the volume frappe-sites failed"
   frappe_grants || die "restore of the Frappe database users failed"
-  nextcloud_maintenance off # the archive was taken while it was on
+  if with_nextcloud; then nextcloud_maintenance off; fi # the archive was taken while it was on
   echo "restore $id: done"
 }
 

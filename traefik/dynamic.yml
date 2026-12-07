@@ -34,18 +34,23 @@ http:
       service: keycloak
       middlewares: [security-headers]
       tls: {}
+    # A module routes only when it runs (REQ-109): its Compose file sets COMPASS_ROUTE_<MODULE> for Traefik.
+    {{- if env "COMPASS_ROUTE_NEXTCLOUD" }}
     nextcloud:
       rule: Host(`cloud{{ env "COMPASS_HOST_SUFFIX" }}`)
       entryPoints: [websecure]
       service: nextcloud
       middlewares: [security-headers]
       tls: {}
+    {{- end }}
+    {{- if env "COMPASS_ROUTE_EUROOFFICE" }}
     eurooffice:
       rule: Host(`office{{ env "COMPASS_HOST_SUFFIX" }}`)
       entryPoints: [websecure]
       service: eurooffice
       middlewares: [security-headers]
       tls: {}
+    {{- end }}
     frappe:
       rule: Host(`{{ env "COMPASS_FRAPPE_LABEL" }}{{ env "COMPASS_HOST_SUFFIX" }}`)
       entryPoints: [websecure]
