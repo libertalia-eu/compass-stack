@@ -3,6 +3,6 @@
   { "url": "https://github.com/frappe/crm", "branch": "v16.0.2" },
   { "url": "https://github.com/frappe/helpdesk", "branch": "v16.1.0" },
   { "url": "https://github.com/libertalia-eu/raven", "branch": "compass-v3.2.0-13" },
-  { "url": "https://github.com/libertalia-eu/compass_sso", "branch": "v0.13.1" },
+  { "url": "https://github.com/libertalia-eu/compass_sso", "branch": "v0.13.2" },
   { "url": "https://github.com/libertalia-eu/compass_admin", "branch": "v0.8.0" }
 ]
