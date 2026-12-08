@@ -42,6 +42,8 @@ run_console() {
 # without it (no-reply) is SMTP only and the default outgoing account of Frappe. Empty means no mailbox at all; the development
 # stack fills the list with its mock servers in /setup-dev-users.sh (REQ-093).
 # Recreated on every start, like the Social Login Key, so a changed setting reaches existing sites.
+# A mailbox whose DocType belongs to an app the site does not have (COMPASS_APPS, REQ-110) is skipped with a warning: Support needs
+# Helpdesk, Sales needs CRM (REQ-113).
 # shortcut: an account of a mailbox that left the list stays, delete it by hand.
 setup_mailboxes() {
   local site="$1" output
@@ -50,6 +52,9 @@ import json, os
 env = os.environ
 raw = env.get("COMPASS_MAILBOXES", "")
 boxes = json.loads(raw) if raw else []
+for box in [box for box in boxes if box["append_to"] and not frappe.db.exists("DocType", box["append_to"])]:
+    print(f"warning: mailbox {box['name']} delivers to {box['append_to']}, whose app is not installed: skipped")
+    boxes.remove(box)
 has_lead_switch = frappe.get_meta("Email Account").has_field("create_lead_from_incoming_email")
 incoming_default_taken = False
 for box in boxes:
