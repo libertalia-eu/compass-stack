@@ -104,10 +104,12 @@ PYTHON
 # compass_sso (REQ-005: sign-out and session end through Keycloak) and compass_admin (REQ-087) last. compass_admin sets up each
 # installed app in its hooks after_install and after_migrate (REQ-108). Frappe installs what an app needs first (required_apps:
 # Helpdesk brings Telephony). An app already on the site stays; one taken off the list is not removed, that would delete data.
+# The own apps of a customer image (REQ-111, listed in customer-apps.txt of the image) come after all product apps.
 install_apps() {
-  local site="$1" app apps required
-  read -ra apps <<<"${COMPASS_APPS:-$(grep -vxE 'frappe|compass_sso|compass_admin' sites/apps.txt | tr '\n' ' ')}"
-  for app in "${apps[@]}" compass_sso compass_admin; do
+  local site="$1" app apps required customer_apps
+  read -ra customer_apps <<<"$(tr '\n' ' ' 2>/dev/null <customer-apps.txt || true)"
+  read -ra apps <<<"${COMPASS_APPS:-$(printf '%s\n' frappe compass_sso compass_admin ${customer_apps[@]+"${customer_apps[@]}"} | grep -vxFf - sites/apps.txt | tr '\n' ' ')}"
+  for app in "${apps[@]}" compass_sso compass_admin ${customer_apps[@]+"${customer_apps[@]}"}; do
     if ! bench --site "$site" list-apps 2>/dev/null | grep -q "^$app "; then
       bench --site "$site" install-app "$app"
     fi
@@ -119,7 +121,7 @@ install_apps() {
     apps+=(${required[@]+"${required[@]}"})
   done
   for app in $(bench --site "$site" list-apps 2>/dev/null | cut -d' ' -f1); do
-    case " frappe compass_sso compass_admin ${apps[*]} " in *" $app "*) continue ;; esac
+    case " frappe compass_sso compass_admin ${apps[*]} ${customer_apps[*]-} " in *" $app "*) continue ;; esac
     echo "warning: $app is installed but not in COMPASS_APPS; it stays reachable at /$app." \
       "Remove it after a backup: bench --site $site uninstall-app $app (docs/customer-system.md)" >&2
   done

@@ -68,6 +68,33 @@
   register: compass_frappe_tag
   changed_when: false
 
+# The customer image (REQ-111): with own apps the image that frappe/customer-image.sh built and pushed for this release, else the
+# product image. The name follows from the release, the customer file and the product image, as in the build.
+- name: Name the release as the build of the customer image does
+  ansible.builtin.command: git -C {{ playbook_dir }}/.. describe --tags --always {{ compass_commit.stdout }}
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  register: compass_release_name
+  when: compass_customer_image is defined
+
+- name: Name the customer image
+  ansible.builtin.command: bash {{ playbook_dir }}/../frappe/customer-image.sh --ref {{ compass_customer_image }}
+  environment:
+    COMPASS_PRODUCT_IMAGE: "{{ compass_registry }}/compass-frappe:{{ compass_frappe_tag.stdout }}"
+    COMPASS_RELEASE: "{{ compass_release_name.stdout }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  register: compass_customer_image_ref
+  when: compass_customer_image is defined
+
+- name: Choose the Frappe image
+  ansible.builtin.set_fact:
+    compass_frappe_image: >-
+      {{ compass_customer_image_ref.stdout if compass_customer_image is defined
+         else compass_registry + '/compass-frappe:' + compass_frappe_tag.stdout }}
+
 - name: Copy the customer configuration
   ansible.builtin.copy:
     src: "{{ item.src }}"
@@ -90,7 +117,7 @@
       COMPASS_HOST_SUFFIX={{ compass_host_suffix }}
       COMPASS_ACME_EMAIL={{ compass_acme_email }}
       COMPASS_ACME_CA={{ compass_acme_ca }}
-      COMPASS_FRAPPE_IMAGE={{ compass_registry }}/compass-frappe:{{ compass_frappe_tag.stdout }}
+      COMPASS_FRAPPE_IMAGE={{ compass_frappe_image }}
       COMPASS_TRAEFIK_DYNAMIC={{ compass_install_dir }}/traefik
       KEYCLOAK_REALM_FILE={{ compass_install_dir }}/config/realm-libertalia.json
       COMPOSE_FILE={{ compass_compose_files | join(':') }}
@@ -109,7 +136,7 @@
     compass_routes_file: "{{ compass_install_dir }}/traefik/dynamic.yml"
 
 - name: Log in to the registry
-  ansible.builtin.command: docker login {{ compass_registry.split('/')[0] }} -u {{ compass_registry_user }} --password-stdin
+  ansible.builtin.command: docker login {{ compass_frappe_image.split('/')[0] }} -u {{ compass_registry_user }} --password-stdin
   args:
     stdin: "{{ compass_registry_token }}"
   no_log: true

@@ -18,6 +18,9 @@ all:
       compass_public_ip: 203.0.113.10
       # The look of the customer: the branding-<name>.env that customer/setup.sh --branding wrote next to the env file.
       # compass_customer_branding_env: ~/.local/share/compass/customer-customer/branding-customer.env
+      # Own apps of the customer (REQ-111): the customer-image.json that frappe/customer-image.sh built and pushed from; the
+      # registry login below is then the one of the customer registry.
+      # compass_customer_image: ~/customers/customer/customer-image.json
       # compass_registry: ghcr.io/libertalia-eu
       # compass_registry_user: ""
       # compass_registry_token: ""   # empty: no login
